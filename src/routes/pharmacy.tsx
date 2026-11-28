@@ -9,19 +9,38 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
+  CheckCircle2,
   X,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { toast } from "sonner";
 import { UploadProvider, useUpload } from "@/contexts/upload-context";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import capsuleLogo from "@/assets/capsule-logo.png";
 import { clearSession } from "@/hooks/useAuth";
+import { DashboardAPI, type PharmacyProfile } from "@/api";
 
 export const Route = createFileRoute("/pharmacy")({
   component: () => (
@@ -43,6 +62,44 @@ function PharmacyLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isOfferPage = pathname.startsWith("/pharmacy/offer/");
   const navigate = useNavigate();
+  const [pharmacy, setPharmacy] = useState<PharmacyProfile | null>(null);
+  const [pharmacyStatus, setPharmacyStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [savingAvailability, setSavingAvailability] = useState(false);
+  const available = pharmacy?.isAcceptingOrders;
+  const [availabilityError, setAvailabilityError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    DashboardAPI.getPharmacy()
+      .then((data) => {
+        if (cancelled) return;
+        setPharmacy(data);
+        setPharmacyStatus("ready");
+      })
+      .catch(() => {
+        if (!cancelled) setPharmacyStatus("error");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updateAvailability = (isAcceptingOrders: boolean, onSuccess?: () => void, onError?: () => void) => {
+    setAvailabilityError("");
+    setSavingAvailability(true);
+    DashboardAPI.setPharmacyAvailability(isAcceptingOrders)
+      .then((data) => {
+        // Keep the name even if the response omits it.
+        setPharmacy((prev) => ({ ...(prev ?? {}), ...data, isAcceptingOrders: data?.isAcceptingOrders ?? isAcceptingOrders } as PharmacyProfile));
+        onSuccess?.();
+      })
+      .catch(() => {
+        setAvailabilityError("تعذر تحديث حالة استقبال الطلبات.");
+        onError?.();
+      })
+      .finally(() => setSavingAvailability(false));
+  };
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const { uploadNotification, setUploadNotification, showSuccessAlert, setShowSuccessAlert } = useUpload();
 
@@ -130,24 +187,77 @@ function PharmacyLayout() {
               <div className="flex items-center gap-3 text-right">
                 <div>
                   <div className="text-sm font-semibold text-muted-foreground">كبسولة</div>
-                  <div className="text-base font-bold text-sidebar-foreground mt-0.5">لوحة الصيدلية</div>
+                  <div className="text-base font-bold text-sidebar-foreground mt-0.5">
+                    {pharmacy?.name || (pharmacyStatus === "loading" ? "جارٍ تحميل الصيدلية..." : "لوحة الصيدلية")}
+                  </div>
                 </div>
                 <img src={capsuleLogo} alt="كبسولة" className="h-5 w-auto -rotate-45" />
               </div>
             )}
           </div>
 
-          <div
-            role="status"
-            aria-label="حالة استقبال الطلبات غير متاحة قبل ربط واجهة API"
-            className={cn(
-              "mt-5 flex items-center rounded-full border border-sidebar-border text-muted-foreground",
-              collapsed ? "w-12 h-12 mx-auto justify-center" : "w-full justify-end gap-2 px-4 py-3",
-            )}
-          >
-            {!collapsed && <span className="text-sm">حالة استقبال الطلبات غير متاحة حالياً</span>}
-            <span className="h-2.5 w-2.5 rounded-full bg-muted-foreground" />
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={available === undefined}
+              className={cn(
+                "mt-5 flex items-center rounded-full border border-sidebar-border hover:bg-muted/40 outline-none disabled:cursor-default disabled:hover:bg-transparent",
+                collapsed ? "w-12 h-12 mx-auto justify-center" : "w-full justify-between gap-2 px-4 py-3",
+              )}
+              aria-label={
+                available === undefined
+                  ? "حالة استقبال الطلبات غير متاحة"
+                  : available
+                    ? "متاح لاستقبال طلبات"
+                    : "غير متاح لاستقبال طلبات"
+              }
+            >
+              {collapsed ? (
+                <span
+                  className={cn(
+                    "h-3 w-3 rounded-full",
+                    available === true ? "bg-success" : available === false ? "bg-[color:var(--chart-5)]" : "bg-muted-foreground",
+                  )}
+                />
+              ) : (
+                <>
+                  {available !== undefined && <ChevronDown className="h-4 w-4 text-muted-foreground" />}
+                  <div className="flex items-center gap-2 flex-1 justify-end">
+                    <span className={cn("text-sm", available === undefined ? "text-muted-foreground" : "text-sidebar-foreground")}>
+                      {available === undefined
+                        ? pharmacyStatus === "loading"
+                          ? "جارٍ تحميل الحالة"
+                          : "تعذر تحميل الحالة"
+                        : available
+                          ? "متاح لاستقبال طلبات"
+                          : "غير متاح لاستقبال طلبات"}
+                    </span>
+                    <span
+                      className={cn(
+                        "h-2.5 w-2.5 rounded-full",
+                        available === true ? "bg-success" : available === false ? "bg-[color:var(--chart-5)]" : "bg-muted-foreground",
+                      )}
+                    />
+                  </div>
+                </>
+              )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[15rem]">
+              <DropdownMenuItem
+                onClick={() => updateAvailability(true)}
+                disabled={savingAvailability || available === true}
+                className="justify-end text-right"
+              >
+                متاح لاستقبال طلبات
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => setConfirmOpen(true)}
+                disabled={savingAvailability || available === false}
+                className="justify-end text-right"
+              >
+                غير متاح لاستقبال طلبات
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         {/* Nav */}
@@ -179,6 +289,14 @@ function PharmacyLayout() {
             );
           })}
         </nav>
+        {!collapsed && pharmacyStatus === "error" && (
+          <p role="alert" className="mx-4 mb-3 text-xs text-destructive text-right">
+            تعذر تحميل بيانات الصيدلية وحالة استقبال الطلبات.
+          </p>
+        )}
+        {!collapsed && availabilityError && (
+          <p role="alert" className="mx-4 mb-3 text-xs text-destructive text-right">{availabilityError}</p>
+        )}
 
         {/* Upload notification card */}
         {uploadNotification && !collapsed && (
@@ -248,6 +366,80 @@ function PharmacyLayout() {
         <Outlet />
       </main>
 
+      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <DialogContent
+          dir="rtl"
+          className="sm:max-w-[520px] p-0 gap-0 rounded-2xl overflow-hidden [&>button.absolute]:hidden"
+        >
+          <DialogHeader className="px-7 pt-7 pb-6 border-b border-border space-y-3">
+            <div className="flex items-center gap-3">
+              <DialogClose
+                aria-label="إغلاق"
+                className="h-9 w-9 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:bg-muted shrink-0 order-2"
+              >
+                <X className="h-4 w-4" />
+              </DialogClose>
+              <DialogTitle className="text-lg font-bold text-right flex-1 order-1">
+                هل تريد إيقاف استقبال الطلبات؟
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-sm text-muted-foreground text-center pt-1">
+              لن يتمكّن العملاء من إرسال طلبات جديدة إلى صيدليتك حتى تعيد تفعيله.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="px-7 py-4 flex-row justify-start gap-4 sm:justify-start">
+            <Button
+              variant="destructive"
+              className="rounded-lg px-5"
+              disabled={savingAvailability}
+              onClick={() => {
+                updateAvailability(
+                  false,
+                  () => {
+                    setConfirmOpen(false);
+                    toast.custom(
+                      (t) => (
+                        <div
+                          dir="rtl"
+                          className="w-[420px] rounded-xl border border-success/30 bg-success/10 px-5 py-4 shadow-lg flex items-start gap-3"
+                        >
+                          <button
+                            onClick={() => toast.dismiss(t)}
+                            aria-label="إغلاق"
+                            className="text-success/70 hover:text-success shrink-0 mt-0.5"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                          <div className="flex-1 text-right">
+                            <div className="flex items-center justify-end gap-2 text-success font-bold text-sm">
+                              <span>تم إيقاف استقبال الطلبات</span>
+                              <CheckCircle2 className="h-5 w-5" />
+                            </div>
+                            <p className="mt-1 text-xs text-success/80 leading-relaxed">
+                              لن يتمكّن العملاء من الشراء حتى تصبح متاح لإستقبال الطلبات.
+                            </p>
+                          </div>
+                        </div>
+                      ),
+                      { duration: 4000 },
+                    );
+                  },
+                  () => setConfirmOpen(false),
+                );
+              }}
+            >
+              إيقاف استقبال الطلبات
+            </Button>
+            <Button
+              variant="ghost"
+              className="text-foreground hover:bg-transparent hover:text-foreground"
+              onClick={() => setConfirmOpen(false)}
+            >
+              الرجوع
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
     </TooltipProvider>
   );
